@@ -12,21 +12,28 @@ class Day8Solver : Solver("day8") {
     passLen = inputLines[2].split(":", limit = 2)[1].trim().toInt()
   }
 
-  fun generatePassword(
-    seed: String = this.seed,
-    passStart: Int = this.passStart,
-    passLen: Int = this.passLen
-  ): String {
-    val result = StringBuilder(seed)
-    val passEnd = passStart + passLen
+  private fun expandSeed(seed: String, targetLen: Int): String {
+    if (seed.length >= targetLen) return seed
+    val result = StringBuilder(targetLen)
+    result.append(seed)
     var i = 0
-    while (result.length < passEnd) {
+    while (result.length < targetLen) {
       val end = minOf(i + i + 1, result.length)
       val toBeAppended = result.substring(i, end).reversed()
       result.append(toBeAppended)
       i++
     }
-    return result.substring(passStart - 1, passEnd - 1)
+    return result.toString()
+  }
+
+  fun generatePassword(
+    seed: String = this.seed,
+    passStart: Int = this.passStart,
+    passLen: Int = this.passLen
+  ): String {
+    if (passLen <= 0) return ""
+    val passEnd = passStart + passLen - 1
+    return expandSeed(seed, passEnd).substring(passStart - 1, passEnd)
   }
 
   /**
@@ -112,31 +119,32 @@ class Day8Solver : Solver("day8") {
     seed: String,
     left: Long,
     right: Long,
-    reversed: Boolean
+    reversed: Boolean,
+    baseSeedLen: Long = seed.length.toLong()
   ): String {
-    val seedLen = seed.length.toLong()
-    if (right < seedLen) {
+    val expandedLen = seed.length.toLong()
+    if (right < expandedLen) {
       val sub = seed.substring(left.toInt(), right.toInt() + 1)
       return if (reversed) sub.reversed() else sub
     }
-    if (left < seedLen) {
-      val leftPart = sliceRange(seed, left, seedLen - 1L, reversed)
-      val rightPart = sliceRange(seed, seedLen, right, reversed)
+    if (left < expandedLen) {
+      val leftPart = sliceRange(seed, left, expandedLen - 1L, reversed, baseSeedLen)
+      val rightPart = sliceRange(seed, expandedLen, right, reversed, baseSeedLen)
       return if (reversed) rightPart + leftPart else leftPart + rightPart
     }
 
-    val iL = getBlockIteration(left - seedLen)
-    val iR = getBlockIteration(right - seedLen)
+    val iL = getBlockIteration(left - baseSeedLen)
+    val iR = getBlockIteration(right - baseSeedLen)
     if (iL == iR) {
-      val blockStart = seedLen + summation(iL)
+      val blockStart = baseSeedLen + summation(iL)
       val mappedLeft = 2L * iL - (right - blockStart)
       val mappedRight = 2L * iL - (left - blockStart)
-      return sliceRange(seed, mappedLeft, mappedRight, !reversed)
+      return sliceRange(seed, mappedLeft, mappedRight, !reversed, baseSeedLen)
     }
 
-    val blockEnd = seedLen + summation(iL + 1L) - 1L
-    val firstPart = sliceRange(seed, left, blockEnd, reversed)
-    val secondPart = sliceRange(seed, blockEnd + 1L, right, reversed)
+    val blockEnd = baseSeedLen + summation(iL + 1L) - 1L
+    val firstPart = sliceRange(seed, left, blockEnd, reversed, baseSeedLen)
+    val secondPart = sliceRange(seed, blockEnd + 1L, right, reversed, baseSeedLen)
     return if (reversed) secondPart + firstPart else firstPart + secondPart
   }
 
@@ -144,19 +152,34 @@ class Day8Solver : Solver("day8") {
   fun inversePasswordLookupRange(
     seed: String = this.seed,
     passStart: Long = this.passStart.toLong(),
-    passLen: Int = this.passLen
+    passLen: Int = this.passLen,
+    seedExpansionFactor: Int = 1
   ): String {
     if (passLen <= 0) return ""
     val zeroBasedStart = passStart - 1L
-    return sliceRange(seed, zeroBasedStart, zeroBasedStart + passLen - 1L, reversed = false)
+    val effectiveSeed = if (seedExpansionFactor > 1) {
+      val targetLen = (passLen.toLong() * seedExpansionFactor).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+      expandSeed(seed, targetLen)
+    } else {
+      seed
+    }
+    return sliceRange(
+      seed = effectiveSeed,
+      left = zeroBasedStart,
+      right = zeroBasedStart + passLen - 1L,
+      reversed = false,
+      baseSeedLen = seed.length.toLong()
+    )
   }
 
   override fun solvePart1(): String {
-    val password = generatePassword()
-    return password
+    return generatePassword()
   }
 
   override fun solvePart2(): String {
-    return inversePasswordLookup(passStart = passStart.toLong() + largeStart)
+    return inversePasswordLookupRange(
+      passStart = passStart.toLong() + largeStart,
+      seedExpansionFactor = 2
+    )
   }
 }
