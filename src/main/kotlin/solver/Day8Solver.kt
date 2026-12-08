@@ -69,6 +69,13 @@ class Day8Solver : Solver("day8") {
       .coerceAtLeast(0L)
   }
 
+  private fun getBlockIteration(d: Long): Long {
+    var i = inverseSummation(d)
+    while (summation(i) > d) i--
+    while (summation(i + 1L) <= d) i++
+    return i
+  }
+
   // reverse lookup for password from end to start
   fun charAt(seed: String, index: Long): Char {
     var idx = index
@@ -77,11 +84,7 @@ class Day8Solver : Solver("day8") {
     // lookup previous block, until the lookup block is the known (seed)
     while (idx >= seedLen) {
       val d = idx - seedLen
-      var i = inverseSummation(d)
-
-      // index adjustment
-      while (summation(i) > d) i--
-      while (summation(i + 1L) <= d) i++
+      val i = getBlockIteration(d)
 
       // find the index in the previous block
       val blockStart = seedLen + summation(i)
@@ -91,6 +94,7 @@ class Day8Solver : Solver("day8") {
     return seed[idx.toInt()]
   }
 
+  // Single character lookup variation
   fun inversePasswordLookup(
     seed: String = this.seed,
     passStart: Long = this.passStart.toLong(),
@@ -102,6 +106,49 @@ class Day8Solver : Solver("day8") {
         append(charAt(seed, zeroBasedStart + offset))
       }
     }
+  }
+
+  private fun sliceRange(
+    seed: String,
+    left: Long,
+    right: Long,
+    reversed: Boolean
+  ): String {
+    val seedLen = seed.length.toLong()
+    if (right < seedLen) {
+      val sub = seed.substring(left.toInt(), right.toInt() + 1)
+      return if (reversed) sub.reversed() else sub
+    }
+    if (left < seedLen) {
+      val leftPart = sliceRange(seed, left, seedLen - 1L, reversed)
+      val rightPart = sliceRange(seed, seedLen, right, reversed)
+      return if (reversed) rightPart + leftPart else leftPart + rightPart
+    }
+
+    val iL = getBlockIteration(left - seedLen)
+    val iR = getBlockIteration(right - seedLen)
+    if (iL == iR) {
+      val blockStart = seedLen + summation(iL)
+      val mappedLeft = 2L * iL - (right - blockStart)
+      val mappedRight = 2L * iL - (left - blockStart)
+      return sliceRange(seed, mappedLeft, mappedRight, !reversed)
+    }
+
+    val blockEnd = seedLen + summation(iL + 1L) - 1L
+    val firstPart = sliceRange(seed, left, blockEnd, reversed)
+    val secondPart = sliceRange(seed, blockEnd + 1L, right, reversed)
+    return if (reversed) secondPart + firstPart else firstPart + secondPart
+  }
+
+  // range lookup variation
+  fun inversePasswordLookupRange(
+    seed: String = this.seed,
+    passStart: Long = this.passStart.toLong(),
+    passLen: Int = this.passLen
+  ): String {
+    if (passLen <= 0) return ""
+    val zeroBasedStart = passStart - 1L
+    return sliceRange(seed, zeroBasedStart, zeroBasedStart + passLen - 1L, reversed = false)
   }
 
   override fun solvePart1(): String {
