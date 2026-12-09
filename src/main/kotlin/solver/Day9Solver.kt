@@ -271,6 +271,26 @@ class Day9Solver : Solver("day9") {
     return true
   }
 
+  private fun neighborConnectsBack(
+    grid: Array<Array<Traces>>,
+    row: Int,
+    col: Int,
+    dir: Direction,
+    candidates: Array<Array<List<Traces>>>? = null
+  ): Boolean {
+    val nr = row + dir.dRow
+    val nc = col + dir.dCol
+    val isOOB = nr < 0 || nr >= grid.size || nc < 0 || nc >= grid[nr].size
+    if (isOOB) return false
+
+    val neighbor = grid[nr][nc]
+    val opposite = dir.opposite()
+    if (neighbor == Traces.Damaged) {
+      return candidates != null && candidates[nr][nc].any { opposite in it.connections }
+    }
+    return neighbor != Traces.Obstruction && neighbor.connectsTo(opposite)
+  }
+
   private fun prunePrematureLoops(
     grid: Array<Array<Traces>>,
     candidates: Array<Array<List<Traces>>>,
@@ -301,22 +321,10 @@ class Day9Solver : Solver("day9") {
 
         val idx = row * cols + col
         for (dir in trace.connections) {
-          val nr = row + dir.dRow
-          val nc = col + dir.dCol
-          val isOOB = nr < 0 || nr >= rows || nc < 0 || nc >= cols
-          if (isOOB) return PruneResult.CONTRADICTION
-
-          val neighbor = grid[nr][nc]
-          if (neighbor == Traces.Obstruction) return PruneResult.CONTRADICTION
-
-          val opposite = dir.opposite()
-          if (neighbor == Traces.Damaged) {
-            val canConnect = candidates[nr][nc].any { opposite in it.connections }
-            if (!canConnect) return PruneResult.CONTRADICTION
-          } else if (opposite !in neighbor.connections) {
+          if (!neighborConnectsBack(grid, row, col, dir, candidates)) {
             return PruneResult.CONTRADICTION
           }
-          dsu.union(idx, nr * cols + nc)
+          dsu.union(idx, (row + dir.dRow) * cols + (col + dir.dCol))
         }
       }
     }
@@ -337,16 +345,8 @@ class Day9Solver : Solver("day9") {
 
         val idx = row * cols + col
         val rIdx = dsu.find(idx)
-        val required = mutableSetOf<Direction>()
-        for (dir in Direction.entries) {
-          val nr = row + dir.dRow
-          val nc = col + dir.dCol
-          val isOOB = nr < 0 || nr >= rows || nc < 0 || nc >= cols
-          if (isOOB) continue
-          val neighbor = grid[nr][nc]
-          if (neighbor != Traces.Damaged && neighbor != Traces.Obstruction && neighbor.connectsTo(dir.opposite())) {
-            required.add(dir)
-          }
+        val required = Direction.entries.filterTo(mutableSetOf()) { dir ->
+          neighborConnectsBack(grid, row, col, dir)
         }
 
         val currentCandidates = candidates[row][col]
@@ -446,7 +446,7 @@ class Day9Solver : Solver("day9") {
   ): Array<Array<Traces>>? {
     val candidates = getForcedCellCandidate(grid) ?: return null
     val next = getBestCandidate(grid, candidates)
-      ?: return if (isSingleClosedCircuit(grid.map { it.toList() })) grid else null
+      ?: return if (isSingleClosedCircuit(grid)) grid else null
 
     val (row, col, cellCandidates) = next
     for (choice in cellCandidates) {
@@ -459,17 +459,17 @@ class Day9Solver : Solver("day9") {
     return null
   }
 
-  fun isSingleClosedCircuit(board: List<List<Traces>>): Boolean {
-    if (board.isEmpty()) return true
-    val rows = board.size
-    val cols = board[0].size
+  private fun isSingleClosedCircuit(grid: Array<Array<Traces>>): Boolean {
+    if (grid.isEmpty()) return true
+    val rows = grid.size
+    val cols = grid[0].size
     var totalTraceTiles = 0
     var startRow = -1
     var startCol = -1
 
     for (row in 0 until rows) {
       for (col in 0 until cols) {
-        val trace = board[row][col]
+        val trace = grid[row][col]
         if (trace == Traces.Damaged) return false
         if (trace == Traces.Obstruction) continue
 
@@ -479,13 +479,9 @@ class Day9Solver : Solver("day9") {
           startCol = col
         }
         for (dir in trace.connections) {
-          val nr = row + dir.dRow
-          val nc = col + dir.dCol
-          val isOOB = nr < 0 || nr >= rows || nc < 0 || nc >= cols
-          if (isOOB) return false
-          val neighbor = board[nr][nc]
-          if (neighbor == Traces.Damaged || neighbor == Traces.Obstruction) return false
-          if (!neighbor.connectsTo(dir.opposite())) return false
+          if (!neighborConnectsBack(grid, row, col, dir)) {
+            return false
+          }
         }
       }
     }
@@ -501,7 +497,7 @@ class Day9Solver : Solver("day9") {
     while (queue.isNotEmpty()) {
       val (r, c) = queue.removeFirst()
       visitedCount++
-      for (dir in board[r][c].connections) {
+      for (dir in grid[r][c].connections) {
         val nr = r + dir.dRow
         val nc = c + dir.dCol
         if (!visited[nr][nc]) {
@@ -513,6 +509,9 @@ class Day9Solver : Solver("day9") {
 
     return visitedCount == totalTraceTiles
   }
+
+  fun isSingleClosedCircuit(board: List<List<Traces>>): Boolean =
+    isSingleClosedCircuit(Array(board.size) { r -> board[r].toTypedArray() })
 
   fun solveCircuit(board: List<List<Traces>> = this.board): List<List<Traces>> {
     if (board.isEmpty()) return board
