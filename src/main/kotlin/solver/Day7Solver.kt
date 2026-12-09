@@ -31,7 +31,8 @@ stack is chosen because each pivot substitution may change subsequent pivot equa
 class Day7Solver : Solver("day7") {
   data class Point(val x: Long, val y: Long)
 
-  private data class Rational(val num: BigInteger, val den: BigInteger) {
+  /** Exact fraction, always in lowest terms with a positive denominator when built with [of]. */
+  data class Rational(val num: BigInteger, val den: BigInteger) {
     operator fun plus(other: Rational): Rational =
       of(num * other.den + other.num * den, den * other.den)
 

@@ -3,7 +3,8 @@ package org.example.solver
 import kotlin.random.Random
 
 class Day6Solver : Solver("day6") {
-  private val anchors = listOf(
+  /** Anchor nodes and the (row, col) each must land on once the grid is oriented. */
+  val anchors = listOf(
     Triple(1L, 47, 30),
     Triple(2L, 29, 59),
     Triple(3L, 56, 35)

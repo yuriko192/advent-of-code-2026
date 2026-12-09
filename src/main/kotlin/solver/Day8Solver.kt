@@ -6,13 +6,16 @@ class Day8Solver : Solver("day8") {
   val passLen: Int
   val largeStart = 100_000_000_000_000
 
+  /** Part 2 expands the seed to `passLen * seedExpansionFactor` characters before looking up the range. */
+  val seedExpansionFactor = 2
+
   init {
     seed = inputLines[0].split(":", limit = 2)[1].trim()
     passStart = inputLines[1].split(":", limit = 2)[1].trim().toInt()
     passLen = inputLines[2].split(":", limit = 2)[1].trim().toInt()
   }
 
-  private fun expandSeed(seed: String, targetLen: Int): String {
+  fun expandSeed(seed: String, targetLen: Int): String {
     if (seed.length >= targetLen) return seed
     val result = StringBuilder(targetLen)
     result.append(seed)
@@ -179,7 +182,7 @@ class Day8Solver : Solver("day8") {
   override fun solvePart2(): String {
     return inversePasswordLookupRange(
       passStart = passStart.toLong() + largeStart,
-      seedExpansionFactor = 2
+      seedExpansionFactor = seedExpansionFactor
     )
   }
 }

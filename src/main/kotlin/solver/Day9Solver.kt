@@ -127,7 +127,7 @@ class Day9Solver : Solver("day9") {
     return Traces.getPossible(requiredDirection, possibleDirection)
   }
 
-  private fun getTraceCandidate(
+  fun getTraceCandidate(
     grid: Array<Array<Traces>>,
     row: Int,
     col: Int
@@ -237,9 +237,9 @@ class Day9Solver : Solver("day9") {
     }
   }
 
-  private enum class PruneResult { NO_CHANGE, CHANGED, CONTRADICTION }
+  enum class PruneResult { NO_CHANGE, CHANGED, CONTRADICTION }
 
-  private fun deduceNeighborConnections(
+  fun deduceNeighborConnections(
     grid: Array<Array<Traces>>,
     candidates: Array<Array<List<Traces>>>,
     queue: ArrayDeque<Pair<Int, Int>>,
@@ -314,7 +314,7 @@ class Day9Solver : Solver("day9") {
     return neighbor != Traces.Obstruction && neighbor.connectsTo(opposite)
   }
 
-  private fun prunePrematureLoops(
+  fun prunePrematureLoops(
     grid: Array<Array<Traces>>,
     candidates: Array<Array<List<Traces>>>,
     queue: ArrayDeque<Pair<Int, Int>>,
@@ -444,7 +444,7 @@ class Day9Solver : Solver("day9") {
     return candidates
   }
 
-  private fun getBestCandidate(
+  fun getBestCandidate(
     grid: Array<Array<Traces>>,
     candidates: Array<Array<List<Traces>>>
   ): Triple<Int, Int, List<Traces>>? {
@@ -480,7 +480,7 @@ class Day9Solver : Solver("day9") {
     return null
   }
 
-  private fun isSingleClosedCircuit(grid: Array<Array<Traces>>): Boolean {
+  fun isSingleClosedCircuit(grid: Array<Array<Traces>>): Boolean {
     if (grid.isEmpty()) return true
     val rows = grid.size
     val cols = grid[0].size
