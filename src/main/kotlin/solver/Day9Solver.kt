@@ -185,32 +185,31 @@ class Day9Solver : Solver("day9") {
   val board: List<List<Traces>> = fixDamagedCells(parseGrid(inputLines))
 
   private class Dsu(n: Int) {
-    private val parent = IntArray(n) { it }
-    private val size = IntArray(n) { 1 }
+    // Non-negative value = parent index; negative value (-size) = root with component size
+    private val parent = IntArray(n) { -1 }
     val hasDamaged = BooleanArray(n)
 
     fun find(x: Int): Int {
       var cur = x
-      while (parent[cur] != cur) {
-        parent[cur] = parent[parent[cur]]
+      while (parent[cur] >= 0) {
         cur = parent[cur]
       }
       return cur
     }
 
-    fun componentSize(x: Int): Int = size[find(x)]
+    fun componentSize(x: Int): Int = -parent[find(x)]
 
     fun union(a: Int, b: Int) {
       var ra = find(a)
       var rb = find(b)
       if (ra == rb) return
-      if (size[ra] < size[rb]) {
+      if (parent[ra] > parent[rb]) {
         val tmp = ra
         ra = rb
         rb = tmp
       }
+      parent[ra] += parent[rb]
       parent[rb] = ra
-      size[ra] += size[rb]
       hasDamaged[ra] = hasDamaged[ra] || hasDamaged[rb]
     }
   }
