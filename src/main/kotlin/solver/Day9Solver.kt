@@ -184,10 +184,14 @@ class Day9Solver : Solver("day9") {
 
   val board: List<List<Traces>> = fixDamagedCells(parseGrid(inputLines))
 
-  private class Dsu(n: Int) {
+  private class Dsu(private val rows: Int, private val cols: Int) {
+    constructor(n: Int) : this(1, n)
+
     // Non-negative value = parent index; negative value (-size) = root with component size
-    private val parent = IntArray(n) { -1 }
-    val hasDamaged = BooleanArray(n)
+    private val parent = IntArray(rows * cols) { -1 }
+    private val damaged = BooleanArray(rows * cols)
+
+    private fun index(row: Int, col: Int): Int = row * cols + col
 
     fun find(x: Int): Int {
       var cur = x
@@ -197,12 +201,31 @@ class Day9Solver : Solver("day9") {
       return cur
     }
 
+    fun find(row: Int, col: Int): Int = find(index(row, col))
+
+    operator fun get(x: Int): Int = find(x)
+
+    operator fun get(row: Int, col: Int): Int = find(row, col)
+
     fun componentSize(x: Int): Int = -parent[find(x)]
 
+    fun componentSize(row: Int, col: Int): Int = componentSize(index(row, col))
+
+    fun hasDamaged(x: Int): Boolean = damaged[find(x)]
+
+    fun hasDamaged(row: Int, col: Int): Boolean = hasDamaged(index(row, col))
+
+    fun markDamaged(x: Int) {
+      damaged[find(x)] = true
+    }
+
+    fun markDamaged(row: Int, col: Int) = markDamaged(index(row, col))
+
     fun union(a: Int, b: Int) {
-      var ra = find(a)
-      var rb = find(b)
-      if (ra == rb) return
+      require(parent[a] < 0 && parent[b] < 0) { "union expects root indices" }
+      if (a == b) return
+      var ra = a
+      var rb = b
       if (parent[ra] > parent[rb]) {
         val tmp = ra
         ra = rb
@@ -210,7 +233,7 @@ class Day9Solver : Solver("day9") {
       }
       parent[ra] += parent[rb]
       parent[rb] = ra
-      hasDamaged[ra] = hasDamaged[ra] || hasDamaged[rb]
+      damaged[ra] = damaged[ra] || damaged[rb]
     }
   }
 
@@ -299,7 +322,7 @@ class Day9Solver : Solver("day9") {
   ): PruneResult {
     val rows = grid.size
     val cols = grid[0].size
-    val dsu = Dsu(rows * cols)
+    val dsu = Dsu(rows, cols)
     var totalTraceTiles = 0
 
     for (row in 0 until rows) {
@@ -308,7 +331,7 @@ class Day9Solver : Solver("day9") {
         if (trace == Traces.Obstruction) continue
         totalTraceTiles++
         if (trace == Traces.Damaged) {
-          dsu.hasDamaged[row * cols + col] = true
+          dsu.markDamaged(row, col)
         }
       }
     }
@@ -319,12 +342,11 @@ class Day9Solver : Solver("day9") {
         val trace = grid[row][col]
         if (trace == Traces.Damaged || trace == Traces.Obstruction) continue
 
-        val idx = row * cols + col
         for (dir in trace.connections) {
           if (!neighborConnectsBack(grid, row, col, dir, candidates)) {
             return PruneResult.CONTRADICTION
           }
-          dsu.union(idx, (row + dir.dRow) * cols + (col + dir.dCol))
+          dsu.union(dsu[row, col], dsu[row + dir.dRow, col + dir.dCol])
         }
       }
     }
@@ -332,8 +354,8 @@ class Day9Solver : Solver("day9") {
     for (row in 0 until rows) {
       for (col in 0 until cols) {
         if (grid[row][col] == Traces.Obstruction) continue
-        val root = dsu.find(row * cols + col)
-        val isClosedSubtour = !dsu.hasDamaged[root] && dsu.componentSize(root) < totalTraceTiles
+        val root = dsu[row, col]
+        val isClosedSubtour = !dsu.hasDamaged(root) && dsu.componentSize(root) < totalTraceTiles
         if (isClosedSubtour) return PruneResult.CONTRADICTION
       }
     }
@@ -343,8 +365,7 @@ class Day9Solver : Solver("day9") {
       for (col in 0 until cols) {
         if (grid[row][col] != Traces.Damaged) continue
 
-        val idx = row * cols + col
-        val rIdx = dsu.find(idx)
+        val rIdx = dsu[row, col]
         val required = Direction.entries.filterTo(mutableSetOf()) { dir ->
           neighborConnectsBack(grid, row, col, dir)
         }
@@ -354,8 +375,8 @@ class Day9Solver : Solver("day9") {
           val dirs = trace.connections.toList()
           val d1 = dirs[0]
           val d2 = dirs[1]
-          val r1 = dsu.find((row + d1.dRow) * cols + (col + d1.dCol))
-          val r2 = dsu.find((row + d2.dRow) * cols + (col + d2.dCol))
+          val r1 = dsu[row + d1.dRow, col + d1.dCol]
+          val r2 = dsu[row + d2.dRow, col + d2.dCol]
 
           val closesPrematureLoop = when {
             d1 !in required && d2 !in required ->
