@@ -14,11 +14,14 @@ import org.example.solver.Day10Solver.Position
  * every shelter; the Hungarian algorithm then gives every robot its own shelter with the least total distance.
  * The answer is the product of the totals.
  *
- * Part 2, like [Day10Solver.solvePart2Moves]: one command moves every robot the same way, and a robot facing a crystal
- * stays put. The shortest command sequence that leaves each robot on its part 1 shelter is replayed move by move.
+ * Part 2, like [Day10Solver.solvePart2Moves]: one command moves every robot the same way. A robot facing a crystal
+ * stays put, and so does a robot facing another robot that stays put: robots never share a cell. The shortest command sequence that leaves each robot on its part 1 shelter is replayed move by move.
  * The answer is the product of the sequence lengths.
  *
- * Playback pauses on the first move where a robot is blocked.
+ * Each maze's part 2 first shows the search that finds the sequence ([Day10Search]: A* expansions, rollbacks
+ * included), then the sequence itself.
+ *
+ * Playback pauses on the first rollback of the search and on the first move where a robot is blocked.
  */
 class Day10Visualization(private val solver: Day10Solver) : Visualization {
 
@@ -88,7 +91,11 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
     /** Part 2 needs at least this many moves: the farthest robot's distance to its shelter. */
     val bound: Int = (0 until n).maxOfOrNull { r -> goalDist[r][idx(maze.robots[r])] } ?: 0
 
-    val moves: List<Direction> = solver.solvePart2Moves(maze)
+    val hues: List<Int> = List(n) { (HUE_START + it * 360 / maxOf(1, n)) % 360 }
+
+    /** The part 2 search, recorded as it runs; it gives the moves. */
+    val search = Day10Search(solver, maze, index, solver.mazes.size, targets, hues)
+    val moves: List<Direction> = search.moves
 
     /** Robot cells before the first move and after each move. */
     val states: List<IntArray> = buildList {
@@ -107,14 +114,20 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
     /** Robots that did not move on move [t] (from 1). */
     fun blocked(t: Int): List<Int> = (0 until n).filter { states[t][it] == states[t - 1][it] }
 
+    /** The robot that robot [r], blocked on move [t], ran into; null if a crystal stopped it. */
+    fun blocker(t: Int, r: Int): Int? {
+      val from = states[t - 1][r]
+      val next = maze.step(from / cols, from % cols, moves[t - 1]).let(::idx)
+      if (next == from) return null
+      return (0 until n).firstOrNull { it != r && states[t - 1][it] == next }
+    }
+
     /** Robot r's cells over moves 0..[t], without repeats from waiting. */
     fun trail(r: Int, t: Int): IntArray {
       val out = ArrayList<Int>()
       for (k in 0..t) if (out.isEmpty() || out.last() != states[k][r]) out += states[k][r]
       return out.toIntArray()
     }
-
-    val hues: List<Int> = List(n) { (HUE_START + it * 360 / maxOf(1, n)) % 360 }
 
     /** Hue of the robot sent to each shelter, -1 if none. */
     val shelterHues: List<Int> = List(m) { s -> shelterOf.indexOf(s).let { r -> if (r < 0) -1 else hues[r] } }
@@ -171,12 +184,28 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
   private fun pathsStep(k: Int) = p1Start + 2 * k + 1
   private val p1Result = p1Start + 2 * mazeCount
 
-  /** First part 2 frame of each maze (before any move), then the frame after the last maze. */
+  /**
+   * First part 2 frame of each maze, then the frame after the last maze. A maze's part 2 is its search
+   * ([Day10Search.frames] frames, ending on the goal), then the solution: before any move, and after each move.
+   */
   private val p2Starts: IntArray = IntArray(mazeCount + 1).also { starts ->
     starts[0] = p1Result + 1
-    for (k in 0 until mazeCount) starts[k + 1] = starts[k] + runs[k].moves.size + 1
+    for (k in 0 until mazeCount) starts[k + 1] = starts[k] + runs[k].search.frames + runs[k].moves.size + 1
   }
   private val p2Result = p2Starts[mazeCount]
+
+  /** First solution frame of maze [k], before any move. */
+  private fun solutionStep(k: Int) = p2Starts[k] + runs[k].search.frames
+
+  /** Part 2 frame [step] as (maze, search frame or null, moves made so far or null). */
+  private data class P2Frame(val k: Int, val search: Int?, val t: Int?)
+
+  private fun locate(step: Int): P2Frame {
+    val k = (0 until mazeCount).last { p2Starts[it] <= step }
+    val i = step - p2Starts[k]
+    val frames = runs[k].search.frames
+    return if (i < frames) P2Frame(k, i, null) else P2Frame(k, null, i - frames)
+  }
 
   override val frameCount: Int = p2Result + 1
 
@@ -188,27 +217,32 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
     add(VizPhase("${4 + mazeCount} · Part 2 · product", p2Result))
   }
 
-  /** Part 2 frame [step] as (maze, moves made so far). */
-  private fun locate(step: Int): Pair<Int, Int> {
-    val k = (0 until mazeCount).last { p2Starts[it] <= step }
-    return k to step - p2Starts[k]
-  }
-
   override val breaks: List<VizBreak> = buildList {
+    for (k in 0 until mazeCount) {
+      val i = runs[k].search.firstRollbackFrame ?: continue
+      add(VizBreak(p2Starts[k] + i, "Part 2 · first rollback: A* drops the line it was on and resumes from an earlier state"))
+      break
+    }
     for (k in 0 until mazeCount) {
       val run = runs[k]
       val t = (1..run.moves.size).firstOrNull { run.blocked(it).isNotEmpty() } ?: continue
-      add(VizBreak(p2Starts[k] + t, "Part 2 · a robot faces a crystal and stays put: walls let robots wait for each other"))
+      add(VizBreak(solutionStep(k) + t, "Part 2 · a robot is blocked and stays put: crystals and other robots let robots wait"))
       break
     }
-  }
+  }.sortedBy { it.step }
 
   private val breakSteps = breaks.map { it.step }.toSet()
+
+  private val searchPlayback = (0 until mazeCount).map { k ->
+    val frames = runs[k].search.frames - 1
+    if (frames <= 1) return@map java.util.TreeMap<Int, VizTick>()
+    rampSchedule(p2Starts[k], frames, (frames * SEARCH_PACE_MS).coerceIn(SEARCH_MIN_MS, SEARCH_MAX_MS), SEARCH_FIRST_MS, 3, MIN_TICK_MS)
+  }
 
   private val movePlayback = (0 until mazeCount).map { k ->
     val moves = runs[k].moves.size
     if (moves <= 1) return@map java.util.TreeMap<Int, VizTick>()
-    rampSchedule(p2Starts[k] + 1, moves - 1, (moves * MOVE_PACE_MS).coerceIn(MOVE_MIN_MS, MOVE_MAX_MS), MOVE_FIRST_MS, 2, MIN_TICK_MS)
+    rampSchedule(solutionStep(k) + 1, moves - 1, (moves * MOVE_PACE_MS).coerceIn(MOVE_MIN_MS, MOVE_MAX_MS), MOVE_FIRST_MS, 2, MIN_TICK_MS)
   }
 
   override fun playback(step: Int): VizTick {
@@ -218,10 +252,13 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
       step < p1Result -> VizTick(step + 1, if ((step - p1Start) % 2 == 0) FLOOD_MS else PATHS_MS)
       step == p1Result -> VizTick(step + 1, RESULT_HOLD_MS)
       step < p2Result -> {
-        val (k, t) = locate(step)
-        when (t) {
-          0 -> VizTick(step + 1, MAZE_INTRO_MS)
-          runs[k].moves.size -> VizTick(step + 1, MAZE_DONE_MS)
+        val (k, i, t) = locate(step)
+        when {
+          i == 0 -> VizTick(step + 1, MAZE_INTRO_MS)
+          i == runs[k].search.frames - 1 -> VizTick(step + 1, GOAL_HOLD_MS)
+          i != null -> searchPlayback[k].tickFor(step) ?: super.playback(step)
+          t == 0 -> VizTick(step + 1, SOLUTION_INTRO_MS)
+          t == runs[k].moves.size -> VizTick(step + 1, MAZE_DONE_MS)
           else -> movePlayback[k].tickFor(step) ?: super.playback(step)
         }
       }
@@ -243,8 +280,8 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
       }
       step == p1Result -> part1Done()
       step < p2Result -> {
-        val (k, t) = locate(step)
-        moveFrame(runs[k], t, budget(MANUAL_MS))
+        val (k, i, t) = locate(step)
+        if (i != null) with(runs[k].search) { frame(i) } else moveFrame(runs[k], t!!, budget(MANUAL_MS))
       }
       else -> part2Done()
     }
@@ -264,7 +301,8 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
       span(classes = "text-slate-100") { +"Part 1" }
       +": send every robot to a shelter of its own with the fewest steps in total. "
       span(classes = "text-slate-100") { +"Part 2" }
-      +": one command moves all robots the same way, and a robot facing a crystal stays put; find the fewest commands "
+      +": one command moves all robots the same way; a robot facing a crystal, or a robot that cannot move, stays put, "
+      +"so robots never share a cell. Find the fewest commands "
       +"that leave each robot on its part 1 shelter. Each answer is the product over the mazes."
     }
     div(classes = "flex flex-wrap items-start justify-center gap-3 rounded-md bg-slate-950/60 p-2") {
@@ -389,11 +427,10 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
     val blocked = if (t > 0) run.blocked(t) else emptyList()
     narrative {
       if (t == 0) {
-        +"Part 2 · maze ${run.index + 1} of $mazeCount. Every command moves all ${run.n} robots one cell the same way; a "
-        +"robot facing a crystal stays put. Each robot must end on the shelter part 1 gave it (outlined in its color). "
-        +"The solver runs A* over joint states (all ${run.n} positions at once); its estimate is the farthest robot's "
-        +"distance to its shelter, so at least ${run.bound} moves. "
-        span(classes = "font-semibold text-amber-300") { +"The shortest sequence has $total moves." }
+        +"Part 2 · maze ${run.index + 1}, the solution. The search took ${run.search.expansions} expansions and "
+        +"${run.search.rollbacks} rollbacks to find it. The farthest robot alone needs ${run.bound} moves; "
+        span(classes = "font-semibold text-amber-300") { +"the shortest sequence has $total" }
+        +", played out here move by move."
       } else {
         val d = run.moves[t - 1]
         +"Move $t / $total: "
@@ -403,8 +440,13 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
           +"Every robot moves. "
         } else {
           span(classes = "text-rose-300") {
-            +"${blocked.joinToString(", ") { "@${it + 1}" }} ${if (blocked.size == 1) "faces" else "face"} a crystal and "
-            +"${if (blocked.size == 1) "stays" else "stay"} put"
+            +blocked.joinToString("; ") { r ->
+              "@${r + 1} " + when (val by = run.blocker(t, r)) {
+                null -> "faces a crystal"
+                else -> "runs into @${by + 1}"
+              }
+            }
+            +" and ${if (blocked.size == 1) "stays" else "stay"} put"
           }
           +"; ${run.n - blocked.size} ${if (run.n - blocked.size == 1) "moves" else "move"}. "
         }
@@ -458,11 +500,13 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
   private fun FlowContent.part2Done() {
     narrative {
       +"Part 2 · the fewest commands of every maze, multiplied together. The lower bound is the farthest robot's distance "
-      +"to its shelter; the extra moves are spent getting robots past crystals or letting them wait against one."
+      +"to its shelter; the extra moves are spent getting robots past crystals and each other, or letting them wait against one."
     }
     resultTable(
-      listOf("maze", "robots", "lower bound", "moves"),
-      runs.map { listOf("${it.index + 1}", "${it.n}", "${it.bound}", "${it.moves.size}") },
+      listOf("maze", "robots", "expansions", "rollbacks", "lower bound", "moves"),
+      runs.map {
+        listOf("${it.index + 1}", "${it.n}", "${it.search.expansions}", "${it.search.rollbacks}", "${it.bound}", "${it.moves.size}")
+      },
       runs.joinToString(" × ") { "${it.moves.size}" } + " = $answer2",
     )
     div(classes = "flex flex-wrap gap-3") {
@@ -589,7 +633,15 @@ class Day10Visualization(private val solver: Day10Solver) : Visualization {
     const val FLOOD_MS = 3_500L
     const val PATHS_MS = 4_500L
     const val RESULT_HOLD_MS = 4_500L
-    const val MAZE_INTRO_MS = 4_000L
+    const val MAZE_INTRO_MS = 6_000L
+    const val GOAL_HOLD_MS = 3_500L
+    const val SOLUTION_INTRO_MS = 3_000L
+
+    /** Part 2 search playback per maze: about this long per frame, within these limits, easing in from [SEARCH_FIRST_MS]. */
+    const val SEARCH_PACE_MS = 200L
+    const val SEARCH_MIN_MS = 4_000L
+    const val SEARCH_MAX_MS = 18_000L
+    const val SEARCH_FIRST_MS = 2_500L
     const val MAZE_DONE_MS = 2_500L
 
     /** Part 2 playback per maze: about this long per move, within these limits, easing in from [MOVE_FIRST_MS]. */

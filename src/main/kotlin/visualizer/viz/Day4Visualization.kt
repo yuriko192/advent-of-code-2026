@@ -5,8 +5,9 @@ import org.example.solver.Day4Solver
 import java.util.TreeMap
 
 /**
- * Day 4 walk-through of the solver's `solveLine` on one [input] (leading and trailing `?` already trimmed),
- * shown [VIEW] characters at a time: part 2 walks the whole joined input ([part2]).
+ * Day 4 walk-through of the solver's `solveLine` on one line, shown [VIEW] characters at a time: part 2 walks the
+ * whole joined input ([part2]). The first frame skips the `?` at both ends of the line (`trim('?')`); the walk
+ * then runs on what is left, the `input`.
  *
  * Two rows: the input, and the tester under it. The tester row shows only on the screen line being tested. For tester length k, the tester is the input's first k characters,
  * repeated until it is as long as the input. The checker walks the input from left to right:
@@ -22,9 +23,16 @@ import java.util.TreeMap
  * Playback skims the whole walk in about [TOTAL_MS], and pauses on the first collapse of a `?`.
  */
 class Day4Visualization(
-  private val input: String,
+  /** The line as the solver gets it, before `trim('?')`. */
+  private val raw: String,
   private val inputLabel: String,
 ) : Visualization {
+
+  /** The `?` the solver skips at the start and at the end: they say nothing about the pattern. */
+  private val leading = raw.length - raw.trimStart('?').length
+  private val trailing = if (leading == raw.length) 0 else raw.length - raw.trimEnd('?').length
+
+  private val input: String = raw.trim('?')
 
   /** One tester length: the outcome at each checked position, and where the tester collapsed. */
   private class Trial(val k: Int, val outcomes: ByteArray, val collapses: IntArray) {
@@ -83,14 +91,16 @@ class Day4Visualization(
   private val framePos: IntArray
 
   init {
-    var total = 0
+    // Frame 0 skips the `?` at both ends; the trials follow.
+    var total = 1
     trials.forEachIndexed { t, trial ->
       trialStart[t] = total
       total += 1 + trial.outcomes.size + trial.collapses.size + if (trial.passed) 1 else 0
     }
     frameKind = ByteArray(total)
     framePos = IntArray(total)
-    var f = 0
+    frameKind[0] = TRIM; framePos[0] = -1
+    var f = 1
     for (trial in trials) {
       frameKind[f] = START; framePos[f++] = -1
       trial.outcomes.forEachIndexed { pos, outcome ->
@@ -133,18 +143,19 @@ class Day4Visualization(
       }
     }
 
+    put(0, VizTick(1, TRIM_MS))
     if (firstCollapse < 0) {
-      skim(0, last, TOTAL_MS)
+      skim(1, last, TOTAL_MS)
     } else {
       val spread = firstCollapse + 1
-      val before = firstCollapse
+      val before = firstCollapse - 1
       val after = last - (spread + 1)
       val rest = TOTAL_MS - COLLAPSE_MS - SPREAD_MS
       // By frame count, but a short stretch before the collapse still gets a few visible ticks.
       val beforeMs = (if (before + after > 0) rest * before / (before + after) else 0)
         .coerceAtLeast(minOf(before, LEAD_IN_TICKS) * MIN_TICK_MS)
         .coerceAtMost(rest)
-      skim(0, firstCollapse, beforeMs)
+      skim(1, firstCollapse, beforeMs)
       put(firstCollapse, VizTick(spread, COLLAPSE_MS))
       put(spread, VizTick(minOf(spread + 1, last), SPREAD_MS))
       skim(spread + 1, last, rest - beforeMs)
@@ -153,7 +164,7 @@ class Day4Visualization(
 
   override val phases: List<VizPhase> = run {
     val perPhase = (trials.size + PHASES - 1) / PHASES
-    trials.indices.chunked(perPhase).map { group ->
+    listOf(VizPhase("skip ?", 0)) + trials.indices.chunked(perPhase).map { group ->
       val first = trials[group.first()].k
       val last = trials[group.last()].k
       VizPhase(if (first == last) "k = $first" else "k = $first–$last", trialStart[group.first()])
@@ -191,6 +202,10 @@ class Day4Visualization(
     (maxOf(0, pos - VIEW / 4) / (VIEW / 2) * (VIEW / 2)).coerceAtMost(maxOf(0, n - VIEW))
 
   override fun FlowContent.renderFrame(step: Int, playing: Boolean) {
+    if (frameKind[step] == TRIM) {
+      trimFrame()
+      return
+    }
     val v = View(step, playing)
 
     codeHint(
@@ -208,6 +223,73 @@ class Day4Visualization(
     history(v.trialIndex)
 
     if (v.collapsing) flyScript(if (v.delayMs != null) minOf(MAX_FLIGHT_MS, v.delayMs * 7 / 10) else MAX_FLIGHT_MS)
+  }
+
+  /** Frame 0: the `?` at both ends are skipped before any tester is tried. */
+  private fun FlowContent.trimFrame() {
+    codeHint("val input = line.trim('?')   // skip the ? at both ends")
+    p(classes = "min-h-10 text-sm text-slate-300") {
+      if (leading == 0 && trailing == 0) {
+        +"First, skip every ? at the start and the end of the line: here there is none, so all $n characters are kept."
+      } else {
+        +"First, skip every ? at the start and the end of the line. They fit any tester, so they say nothing about the "
+        +"pattern, and the pattern must start at the first real character. "
+        span(classes = "text-red-300") { +"$leading leading and $trailing trailing ? are skipped" }
+        +"; the remaining $n characters are walked, and their i = 0 is position $leading of the line."
+      }
+    }
+    div(classes = "flex flex-wrap items-baseline gap-x-5 gap-y-1 font-mono text-xs text-slate-400") {
+      span { +"input: $inputLabel · ${raw.length} chars" }
+      span { +"skipped: "; span(classes = "text-red-300") { +"$leading" }; +" at the start, "; span(classes = "text-red-300") { +"$trailing" }; +" at the end" }
+      span { +"kept: "; span(classes = "text-sky-300") { +"$n" } }
+    }
+    div(classes = "space-y-3 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/60 p-3 font-mono text-sm") {
+      trimEdge("start", 0, minOf(raw.length, leading + TRIM_CONTEXT), leading, raw.length)
+      if (trailing > 0 || raw.length > leading + TRIM_CONTEXT) {
+        val tailStart = maxOf(leading + TRIM_CONTEXT, raw.length - trailing - TRIM_CONTEXT)
+        trimEdge("end", tailStart, raw.length, leading, raw.length - trailing)
+      }
+    }
+  }
+
+  /**
+   * Line positions [from] until [to], with the skipped `?` (outside [keepFrom] until [keepTo]) struck out.
+   * A long skipped run shows its ends and how many are elided between them.
+   */
+  private fun FlowContent.trimEdge(label: String, from: Int, to: Int, keepFrom: Int, keepTo: Int) {
+    div(classes = "flex flex-wrap items-center gap-0.5") {
+      span(classes = "w-14 shrink-0 pr-2 text-right text-[11px] text-slate-500") { +label }
+      if (from > 0) span(classes = "px-1 text-[11px] text-slate-600") { +"… $from before" }
+      var q = from
+      while (q < to) {
+        val skipped = q !in keepFrom until keepTo
+        // Elide the middle of a long skipped run.
+        val runEnd = if (skipped) (q until to).firstOrNull { it in keepFrom until keepTo } ?: to else q
+        if (skipped && runEnd - q > TRIM_RUN_SHOWN) {
+          val half = TRIM_RUN_SHOWN / 2
+          for (p in q until q + half) trimCell(p, true)
+          span(classes = "px-1 text-[11px] text-red-300/70") { +"… ${runEnd - q - 2 * half} more ? …" }
+          for (p in runEnd - half until runEnd) trimCell(p, true)
+          q = runEnd
+          continue
+        }
+        trimCell(q, skipped, first = q == keepFrom)
+        q++
+      }
+      if (to < raw.length) span(classes = "px-1 text-[11px] text-slate-600") { +"… ${raw.length - to} more" }
+    }
+  }
+
+  private fun FlowContent.trimCell(pos: Int, skipped: Boolean, first: Boolean = false) {
+    val classes = when {
+      skipped -> "bg-red-500/10 text-red-300/70 line-through"
+      first -> "bg-amber-400/15 text-amber-200 ring-1 ring-amber-400"
+      else -> "text-slate-300"
+    }
+    span(classes = "$CELL $classes") {
+      title = if (skipped) "position $pos: skipped" else "position $pos: i = ${pos - leading}"
+      +"${raw[pos]}"
+    }
   }
 
   private fun FlowContent.message(v: View) {
@@ -459,7 +541,7 @@ f.animate([{transform:'translate(0,0) scale(1)'},{transform:'translate('+dx/2+'p
   companion object {
     /** Part 2: the whole input joined into one line. */
     fun part2(solver: Day4Solver) =
-      Day4Visualization(solver.inputLines.joinToString("").trim('?'), "all lines joined")
+      Day4Visualization(solver.inputLines.joinToString(""), "all lines joined")
 
     /** Playback of the whole walk, in ms, not counting the pause on the first collapse. */
     private const val TOTAL_MS = 5_000L
@@ -487,6 +569,16 @@ f.animate([{transform:'translate(0,0) scale(1)'},{transform:'translate('+dx/2+'p
     private const val STEP: Byte = 1
     private const val SPREAD: Byte = 2
     private const val PASS: Byte = 3
+    private const val TRIM: Byte = 4
+
+    /** The skip-`?` frame, playing. */
+    private const val TRIM_MS = 3_500L
+
+    /** Kept characters shown next to each skipped run on the skip-`?` frame. */
+    private const val TRIM_CONTEXT = 30
+
+    /** A skipped run longer than this is shown with its middle elided. */
+    private const val TRIM_RUN_SHOWN = 40
 
     private const val SPREAD_CSS = """
 @keyframes d4-spread { from { background-color: rgba(167,139,250,.6); transform: scale(1.3); } to { background-color: rgba(167,139,250,.2); transform: scale(1); } }

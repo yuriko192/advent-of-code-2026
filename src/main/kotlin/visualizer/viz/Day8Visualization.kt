@@ -16,6 +16,9 @@ import kotlin.math.sqrt
  * is traced backwards like [Day8Solver.charAt]: one frame per hop, from the block holding the position to the
  * position in the earlier text that block copied, until the position lands inside the seed. Then the found character is
  * filled back up the chain, one frame per hop, from the seed to the block holding the password position.
+ * Like [Day8RangeVisualization], every lookup stays on screen: each new block searched is drawn under the one that
+ * led to it, down to the seed, and the fill-back fills the rows from the bottom up. Rows are per block and shared by all
+ * characters: a block already looked up for an earlier character is reused, the new position highlighted in its row.
  * Only known characters are drawn: the seed, and positions filled by a fill-back so far; the rest show `?`.
  *
  * Frames animate within the time they are on screen; frames too short for that show their final state.
@@ -112,6 +115,52 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
   }
 
   private val password2: String = String(CharArray(landing.size) { seed[landing[it]] })
+
+  /** One position looked up: hop [j] of password character [k] (`j = hops[k].size` is the seed landing), [index]th overall. */
+  private class Visit(val pos: Long, val k: Int, val j: Int, val index: Int)
+
+  /** A block (or the seed: [SEED_NODE]) in the lookup tree, shared by every character whose trace passes through it. */
+  private class LookupNode(val block: Long, val parent: LookupNode?, val firstVisit: Int) {
+    val children = ArrayList<LookupNode>()
+    val visits = ArrayList<Visit>()
+  }
+
+  /** Blocks holding a password position; a block reached again later is reused, not added again. */
+  private val lookupRoots = ArrayList<LookupNode>()
+
+  /** Per character and hop (the last entry is the seed landing): the visit's index and its node. */
+  private val visitIndex: List<IntArray>
+  private val visitNode: List<Array<LookupNode>>
+
+  init {
+    val byBlock = HashMap<Long, LookupNode>()
+    var index = 0
+    val indices = ArrayList<IntArray>()
+    val nodes = ArrayList<Array<LookupNode>>()
+    for (k in hops.indices) {
+      val m = hops[k].size
+      var parent: LookupNode? = null
+      val ix = IntArray(m + 1)
+      val nx = ArrayList<LookupNode>(m + 1)
+      for (j in 0..m) {
+        val block = if (j < m) hops[k][j].block else SEED_NODE
+        val pos = if (j < m) hops[k][j].pos else landing[k].toLong()
+        val node = byBlock.getOrPut(block) {
+          LookupNode(block, parent, index).also { if (parent == null) lookupRoots += it else parent!!.children += it }
+        }
+        node.visits += Visit(pos, k, j, index)
+        ix[j] = index++
+        nx += node
+        parent = node
+      }
+      indices += ix
+      nodes += nx.toTypedArray()
+    }
+    visitIndex = indices
+    visitNode = nodes
+  }
+
+  private val lastVisit = visitIndex.lastOrNull()?.last() ?: -1
 
   /** `0 + 1 + … + n`: the characters appended before block `n` starts (block `k` has `k + 1`). */
   private fun tri(n: Long): Long = if (n % 2 == 0L) n / 2 * (n + 1) else n * ((n + 1) / 2)
@@ -298,6 +347,7 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
       +"holding the position, step to the position it was copied from, and repeat until the position is inside the seed."
     }
     passwordStrip(resolved = 0, current = -1, popAt = null, anim = Anim(0))
+    formulaPanel()
     div(classes = "space-y-1.5") {
       caption("seed")
       seedRow(highlight = -1, anim = Anim(0))
@@ -315,11 +365,15 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
       +"That block is positions ${fmt(i + 1)} … ${fmt(2 * i + 1)} written backwards, so the character is a copy of position "
       span(classes = "font-semibold text-sky-300") { +fmt(hop.from + 1) }
       +", character ${fmt(hop.offset + 1)} from the end."
+      val node = visitNode[k][j]
+      if (node.firstVisit < visitIndex[k][j]) {
+        span(classes = "text-amber-200") { +" Block ${fmt(i)} was looked up before, so its row is reused: the position is highlighted there." }
+      }
     }
-    val known = filledBefore(k)
     passwordStrip(resolved = k, current = k, popAt = null, anim = anim)
-    chain(k, shown = j + 1, current = j, known = known, popAt = null, anim = anim)
-    blockRows(hop, known, sourceAt = anim.at(.6), fillAt = null, arrow = "mirror: read the block right to left", anim = anim)
+    val at = visitIndex[k][j]
+    lookupTree(TreeView(upTo = at, current = at, fill = null, source = null, known = filledBefore(k)), anim)
+    seedPanel(highlight = -1, anim = Anim(0))
   }
 
   /**
@@ -342,50 +396,238 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
       if (j == 0) span(classes = "text-emerald-300") { +" That is the password position: character ${k + 1} is '$ch'." }
     }
     passwordStrip(resolved = k, current = k, popAt = if (j == 0) anim.at(.7) else null, anim = anim)
-    chain(k, shown = m + 1, current = j, known = known, popAt = anim.at(.45), anim = anim)
-    blockRows(hop, known, sourceAt = anim.at(.1), fillAt = anim.at(.45), arrow = "copy back: the block is the source reversed", anim = anim)
+    val ix = visitIndex[k]
+    lookupTree(TreeView(upTo = ix[m], current = ix[j], fill = ix[j], source = ix[j + 1], known = known), anim)
+    seedPanel(highlight = -1, anim = Anim(0))
+  }
+
+  /** What one frame shows of the lookup tree: visits up to [upTo], [current] looked up or filled, [fill] filling now. */
+  private class TreeView(val upTo: Int, val current: Int, val fill: Int?, val source: Int?, val known: Set<Long>)
+
+  /**
+   * The lookups so far, like the range variant: one row per block looked up, shared by every character whose trace
+   * passes through it. A block already on screen is reused, its new cell highlighted; a new block goes under the block
+   * that led to it, and blocks reached from the same block sit side by side. The pane scrolls to keep the current cell
+   * in view.
+   */
+  private fun FlowContent.lookupTree(view: TreeView, anim: Anim) {
+    formulaPanel()
+    div(classes = "space-y-1.5") {
+      caption("lookups · one row per block, shared by all characters · hover a block for its formula")
+      div(classes = "overflow-x-auto p-0.5 pb-1") {
+        attributes["data-d8-lookups"] = "true"
+        lookupLevel(lookupRoots, view, anim)
+      }
+    }
+    script {
+      unsafe {
+        +"(()=>{const box=document.querySelector('#viz [data-d8-lookups]'),c=box&&box.querySelector('[data-d8-current]');"
+        +"if(c)box.scrollLeft=Math.max(0,c.offsetLeft-box.clientWidth/2);})();"
+      }
+    }
+  }
+
+  /** [nodes] shown by [view]: one goes alone, several go side by side, each with its subtree under it. */
+  private fun FlowContent.lookupLevel(nodes: List<LookupNode>, view: TreeView, anim: Anim) {
+    val shown = nodes.filter { it.firstVisit <= view.upTo }
+    when (shown.size) {
+      0 -> {}
+      1 -> lookupNode(shown[0], view, anim)
+      else -> div(classes = "flex items-start gap-3") {
+        for (node in shown) div(classes = "shrink-0") { lookupNode(node, view, anim) }
+      }
+    }
+  }
+
+  private fun FlowContent.lookupNode(node: LookupNode, view: TreeView, anim: Anim) {
+    div(classes = "space-y-1") {
+      lookupRow(node, view, anim)
+      lookupLevel(node.children, view, anim)
+    }
   }
 
   /**
-   * The block holding [hop]'s position over the text it copies, both centred on the traced character.
-   * Characters in [known] or the seed are drawn, the rest show `?`. [fillAt]: the block's traced cell fills in then.
+   * [node]'s row: the cells around every position looked up in it so far, nearby ones merged into one stretch.
+   * A looked-up cell shows its character once known, and the number of the password character it traces.
    */
-  private fun FlowContent.blockRows(hop: Hop, known: Set<Long>, sourceAt: Long, fillAt: Long?, arrow: String, anim: Anim) {
-    val i = hop.block
-    val n = i + 1
-    div(classes = "space-y-3") {
-      div(classes = "space-y-1.5") {
-        caption("block ${fmt(i)} · ${fmt(n)} chars · positions ${fmt(hop.start + 1)} … ${fmt(hop.start + n)}")
-        cellRow(
-          (-WINDOW..WINDOW).map { c -> (hop.offset + c).takeIf { it in 0..i }?.let { hop.start + it } },
-          known = known,
-          fillAt = fillAt,
-          tone = "border-amber-600/50 bg-amber-950/30 text-amber-100",
-          mark = "d8-ring-amber",
-          pulse = "d8-pulse-amber",
-          markAt = fillAt ?: anim.at(.1),
-          anim = anim,
-          rowAt = anim.at(.02),
-        )
+  private fun FlowContent.lookupRow(node: LookupNode, view: TreeView, anim: Anim) {
+    val visits = node.visits.filter { it.index <= view.upTo }
+    // The latest visit of each position decides how its cell looks.
+    val byPos = visits.associateBy { it.pos }
+    val hasCurrent = visits.any { it.index == view.current }
+    val hasSource = view.source != null && visits.any { it.index == view.source }
+    val appears = node.firstVisit == view.current && view.fill == null
+    val isSeed = node.block == SEED_NODE
+
+    div {
+      if (appears) anim.apply(this, "d8-in", anim.at(.02), anim.at(.15))
+      node.parent?.let { parent ->
+        p(classes = "pl-2 font-mono text-[10px] text-slate-500") {
+          title = "block ${fmt(parent.block)} is positions ${fmt(parent.block + 1)} … ${fmt(2 * parent.block + 1)} written backwards"
+          +"⇣ mirror of block ${fmt(parent.block)}"
+        }
       }
-      div(classes = "flex items-center gap-2 pl-1 text-xs text-slate-500") {
-        anim.apply(this, "d8-in", anim.at(.3), anim.at(.15))
-        span(classes = "text-base text-sky-400") { +"⇅" }
-        +arrow
+      div(
+        classes = "group mt-0.5 inline-block cursor-help rounded-md px-2 py-1.5 " + when {
+          hasCurrent -> "bg-amber-400/10 ring-1 ring-amber-400/50"
+          hasSource -> "bg-sky-400/5 ring-1 ring-sky-400/40"
+          else -> "bg-slate-900/30 ring-1 ring-slate-800"
+        },
+      ) {
+        div(classes = "flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px]") {
+          if (isSeed) {
+            span(classes = "rounded bg-emerald-900/50 px-1.5 text-[10px] uppercase tracking-wider text-emerald-200") { +"seed · known" }
+          } else {
+            val start = seedLen + tri(node.block)
+            span(classes = "rounded bg-sky-900/50 px-1.5 text-[10px] uppercase tracking-wider text-sky-200") {
+              title = "positions ${fmt(start + 1)} … ${fmt(start + node.block + 1)}"
+              +"block ${fmt(node.block)} · ${fmt(node.block + 1)} chars"
+            }
+          }
+          span(classes = "text-slate-500") { +"${byPos.size} looked up" }
+        }
+        div(classes = "mt-1 flex items-start gap-0.5") {
+          // Stretches of cells around the looked-up positions; overlapping or touching ones merge.
+          val stretches = ArrayList<LongRange>()
+          for (p in byPos.keys.sorted()) {
+            var from = (p - CONTEXT).coerceAtLeast(0)
+            var to = p + CONTEXT
+            if (isSeed) to = to.coerceAtMost(seedLen - 1L)
+            val last = stretches.lastOrNull()
+            if (last != null && from <= last.last + 1) {
+              from = last.first
+              to = maxOf(to, last.last)
+              stretches[stretches.lastIndex] = from..to
+            } else {
+              stretches += from..to
+            }
+          }
+          stretches.forEachIndexed { s, range ->
+            if (s > 0 || (range.first > 0 && !isBlockStart(range.first))) ellipsis()
+            for (q in range) {
+              if (isBlockStart(q)) span(classes = "mx-0.5 h-7 w-0.5 rounded bg-slate-400") {}
+              val visit = byPos[q]
+              if (visit == null) contextCell(q, view.known) else tracedCell(visit, view, anim, reused = !appears)
+            }
+          }
+          stretches.lastOrNull()?.let { if (!isBlockStart(it.last + 1) && !isSeed) ellipsis() }
+        }
+        // On hover: how this block was found, with the numbers of its highlighted lookup, else its latest one.
+        (visits.firstOrNull { it.index == view.current } ?: visits.lastOrNull())?.let {
+          formulaCard(it, filling = it.index == view.current && view.fill == view.current)
+        }
       }
-      div(classes = "space-y-1.5") {
-        caption("copied from positions ${fmt(i + 1)} … ${fmt(2 * i + 1)}")
-        cellRow(
-          (-WINDOW..WINDOW).map { c -> (hop.from + c).takeIf { it in i..2 * i } },
-          known = known,
-          tone = "border-sky-700/50 bg-sky-950/30 text-sky-100",
-          mark = "d8-ring-sky",
-          pulse = "d8-pulse-sky",
-          markAt = sourceAt,
-          anim = anim,
-          rowAt = anim.at(.4),
-        )
+    }
+  }
+
+  /**
+   * The general formula of [formulaPanel] worked through for [visit]: how its position's block was found and where the
+   * block copied it from; for the seed landing, the read. [filling]: the fill-back of this hop, which copies back.
+   */
+  private fun DIV.formulaCard(visit: Visit, filling: Boolean) {
+    val idx = visit.pos
+    val ch = visible(password2[visit.k].toString())
+    val lines: List<Pair<String, String>> = if (visit.j < hops[visit.k].size) {
+      val hop = hops[visit.k][visit.j]
+      val i = hop.block
+      val d = idx - seedLen
+      buildList {
+        add("idx" to "position − 1 = ${fmt(idx)}")
+        add("d" to "idx − L = ${fmt(idx)} − $seedLen = ${fmt(d)}")
+        add("i" to "⌊(√(1 + 8d) − 1) / 2⌋ = ${fmt(i)}")
+        add("check" to "S(i) = ${fmt(tri(i))} ≤ d < S(i + 1) = ${fmt(tri(i + 1))}")
+        add("start" to "L + S(i) = ${fmt(hop.start)}  (position ${fmt(hop.start + 1)})")
+        add("offset" to "idx − start = ${fmt(hop.offset)}")
+        add("idx′" to "2i − offset = ${fmt(2 * i)} − ${fmt(hop.offset)} = ${fmt(hop.from)}  (position ${fmt(hop.from + 1)})")
+        if (filling) add("char" to "char(idx) = char(idx′) = '$ch'")
       }
+    } else {
+      listOf(
+        "idx" to "position − 1 = ${fmt(idx)}",
+        "seed" to "idx < L = $seedLen: inside the seed, stop",
+        "char" to "seed[${fmt(idx)}] = '$ch'",
+      )
+    }
+    div(classes = "mt-1.5 hidden rounded border border-amber-700/40 bg-slate-950/70 px-2 py-1 font-mono text-[10px] leading-4 group-hover:block") {
+      p(classes = "text-slate-500") { +"character ${visit.k + 1} · position ${fmt(idx + 1)}" }
+      table {
+        tbody {
+          for ((name, value) in lines) {
+            tr {
+              td(classes = "pr-2 text-right align-top text-amber-300/80") { +name }
+              td(classes = "whitespace-nowrap text-slate-300") { +value }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** The general formula for tracing a position back one block, with this input's seed length. */
+  private fun FlowContent.formulaPanel() {
+    div(classes = "space-y-1.5") {
+      caption("how a position is traced back · idx is 0-based (position − 1), L = seed length = $seedLen")
+      pre(classes = "overflow-x-auto rounded bg-slate-950 px-3 py-2 text-xs leading-5 text-sky-300") {
+        +"""S(n)   = n(n + 1) / 2              characters appended before block n (block n has n + 1)
+d      = idx − L                     how far past the seed
+i      = ⌊(√(1 + 8d) − 1) / 2⌋       the block holding idx: S(i) ≤ d < S(i + 1)
+start  = L + S(i)                    where block i starts
+offset = idx − start                 idx is character offset of block i
+idx′   = 2i − offset                 block i is idx i … 2i reversed, so char(idx) = char(idx′)
+repeat while idx′ ≥ L, then char = seed[idx′]"""
+      }
+    }
+  }
+
+  private fun DIV.contextCell(q: Long, known: Set<Long>) {
+    val qKnown = isKnown(q, known)
+    div(classes = "flex flex-col items-center") {
+      span(classes = "d8-cell d8-sm border-slate-800 bg-slate-900/50 " + if (qKnown) "text-slate-500" else "text-slate-700") {
+        +if (qKnown) visible(solver.charAt(seed, q).toString()) else "?"
+      }
+      span(classes = "font-mono text-[9px] text-transparent") { +"·" }
+    }
+  }
+
+  /** A looked-up cell. [reused]: its row was already on screen, so a new lookup in it pulses to draw the eye. */
+  private fun DIV.tracedCell(visit: Visit, view: TreeView, anim: Anim, reused: Boolean) {
+    val ch = visible(password2[visit.k].toString())
+    val known = isKnown(visit.pos, view.known)
+    val isCurrent = visit.index == view.current
+    val fillsNow = visit.index == view.fill
+    val isSource = visit.index == view.source
+    div(classes = "flex flex-col items-center") {
+      if (isCurrent) attributes["data-d8-current"] = "true"
+      val tone = when {
+        fillsNow || known -> "border-emerald-600/60 bg-emerald-950/40 text-emerald-100"
+        isCurrent -> "border-amber-500/70 bg-amber-950/40 text-amber-200 d8-ring-amber"
+        else -> "border-dashed border-amber-700/60 bg-amber-950/20 text-amber-300/60"
+      }
+      span(classes = "d8-cell d8-sm $tone" + if (isCurrent && known && view.fill == null) " d8-ring-amber" else "") {
+        title = "position ${fmt(visit.pos + 1)}, traced for password character ${visit.k + 1}"
+        when {
+          isSource -> anim.apply(this, "d8-pulse-sky", anim.at(.1), anim.at(.3))
+          isCurrent && view.fill == null && (reused || known) -> anim.apply(this, "d8-pulse-amber", anim.at(.1), anim.at(.35))
+        }
+        when {
+          fillsNow && !known -> fillIn(ch, anim.at(.45), anim)
+          known || fillsNow -> +ch
+          else -> +"?"
+        }
+      }
+      span(classes = "font-mono text-[9px] " + if (isCurrent) "text-amber-300" else "text-slate-500") { +"#${visit.k + 1}" }
+    }
+  }
+
+  private fun DIV.ellipsis() = span(classes = "self-center px-0.5 font-mono text-xs text-slate-600") { +"…" }
+
+  /** Whether a block (or the first block after the seed) starts at 0-based position [p]. */
+  private fun isBlockStart(p: Long): Boolean = p >= seedLen && tri(blockOf(p - seedLen)) == p - seedLen
+
+  private fun FlowContent.seedPanel(highlight: Int, anim: Anim) {
+    div(classes = "space-y-1.5") {
+      caption("seed")
+      seedRow(highlight = highlight, anim = anim)
     }
   }
 
@@ -401,11 +643,9 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
     }
     val m = hops[k].size
     passwordStrip(resolved = k, current = k, popAt = if (m == 0) anim.at(.4) else null, anim = anim)
-    chain(k, shown = m + 1, current = m, known = filledBefore(k), popAt = anim.at(.15), anim = anim)
-    div(classes = "space-y-1.5") {
-      caption("seed")
-      seedRow(highlight = at, anim = anim)
-    }
+    val visit = visitIndex[k][m]
+    lookupTree(TreeView(upTo = visit, current = visit, fill = null, source = null, known = filledBefore(k)), anim)
+    seedPanel(highlight = at, anim = anim)
   }
 
   private fun FlowContent.part2Done() {
@@ -416,6 +656,7 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
       if (answer != password2) span(classes = "text-rose-300") { +" The trace gives $password2, which differs from the solver." }
     }
     passwordStrip(resolved = passLen, current = -1, popAt = null, anim = Anim(0))
+    lookupTree(TreeView(upTo = lastVisit, current = -1, fill = null, source = null, known = filledBefore(passLen)), Anim(0))
     div(classes = "flex flex-wrap gap-3") { answer("solvePart2()", answer) }
   }
 
@@ -440,43 +681,6 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
     }
   }
 
-  /**
-   * The first [shown] positions visited by character [k] (the last one is in the seed), each with its character if
-   * known, else `?`. [current] is highlighted; with [popAt] its character fills in then.
-   */
-  private fun FlowContent.chain(k: Int, shown: Int, current: Int, known: Set<Long>, popAt: Long?, anim: Anim) {
-    val positions = (hops[k].map { it.pos } + landing[k].toLong()).take(shown)
-    val ch = visible(password2[k].toString())
-    div(classes = "space-y-1.5") {
-      caption("trace of character ${k + 1}")
-      div(classes = "flex flex-wrap items-center gap-1 font-mono text-xs") {
-        positions.forEachIndexed { idx, p ->
-          if (idx > 0) span(classes = "text-slate-600") { +"→" }
-          val isCurrent = idx == current
-          val filled = isKnown(p, known)
-          val tone = when {
-            isCurrent && popAt != null -> "bg-emerald-500/25 text-emerald-100"
-            isCurrent -> "bg-amber-400/20 text-amber-200"
-            filled -> "bg-emerald-950/60 text-emerald-300/80"
-            else -> "bg-slate-800 text-slate-400"
-          }
-          span(classes = "rounded px-1.5 py-0.5 $tone") {
-            if (isCurrent && popAt == null) anim.apply(this, "d8-pop", anim.at(.02), anim.at(.15))
-            +fmt(p + 1)
-            if (p < seedLen) span(classes = "ml-1 opacity-70") { +"seed" }
-            span(classes = "ml-1.5 inline-block min-w-3 text-center font-semibold") {
-              when {
-                isCurrent && popAt != null && !filled -> fillIn(ch, popAt, anim)
-                filled || (isCurrent && popAt != null) -> +ch
-                else -> span(classes = "text-slate-500") { +"?" }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
   /** `?` that turns into [value] at [at]; just [value] when the frame does not animate. */
   private fun HtmlInlineTag.fillIn(value: String, at: Long, anim: Anim) {
     if (!anim.on) {
@@ -486,55 +690,6 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
     attributes["class"] = ((attributes["class"] ?: "") + " d8-fill").trim()
     span(classes = "d8-q") { anim.apply(this, "d8-out", at, anim.at(.1)); +"?" }
     span(classes = "d8-ch") { anim.apply(this, "d8-pop", at, anim.at(.2)); +value }
-  }
-
-  /**
-   * One cell per 0-based position (null: outside the block, left empty), fading in at [rowAt].
-   * A cell shows its character if the seed or [known] holds it, else `?`.
-   * The middle one gets [tone] and [mark], and [pulse]s at [markAt]; with [fillAt] it turns from `?` into its character then.
-   */
-  private fun FlowContent.cellRow(
-    positions: List<Long?>,
-    known: Set<Long>,
-    tone: String,
-    mark: String,
-    pulse: String,
-    markAt: Long,
-    anim: Anim,
-    rowAt: Long,
-    fillAt: Long? = null,
-  ) {
-    val mid = positions.size / 2
-    div(classes = "flex gap-1") {
-      anim.apply(this, "d8-in", rowAt, anim.at(.15))
-      positions.forEachIndexed { c, p ->
-        div(classes = "flex flex-col items-center gap-0.5") {
-          if (p == null) {
-            span(classes = "d8-cell border-dashed border-slate-800 text-slate-700") { +"·" }
-          } else {
-            val value = visible(solver.charAt(seed, p).toString())
-            val known = isKnown(p, known)
-            if (c == mid) {
-              span(classes = "d8-cell $tone $mark") {
-                anim.apply(this, pulse, markAt, anim.at(.3))
-                when {
-                  fillAt != null && !known -> fillIn(value, fillAt, anim)
-                  known || fillAt != null -> +value
-                  else -> +"?"
-                }
-              }
-            } else {
-              span(classes = "d8-cell border-slate-800 bg-slate-900/60 " + if (known) "text-slate-400" else "text-slate-600") {
-                +if (known) value else "?"
-              }
-            }
-          }
-          span(classes = "font-mono text-[9px] " + if (c == mid) "text-slate-300" else "text-transparent") {
-            +if (c == mid && p != null) fmt(p + 1) else "·"
-          }
-        }
-      }
-    }
   }
 
   /** The seed's characters with their positions; [highlight] (0-based) pops at the frame's middle. */
@@ -597,8 +752,11 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
     /** Longest password drawn. */
     const val MAX_PASS_LEN = 64
 
-    /** Characters shown on each side of the traced one in part 2. */
-    const val WINDOW = 6
+    /** Cells of surrounding text drawn on each side of a part 2 lookup's traced cell. */
+    const val CONTEXT = 3L
+
+    /** The lookup tree's node for the seed. */
+    const val SEED_NODE = -1L
 
     const val INTRO_HOLD_MS = 3_000L
 
@@ -617,7 +775,7 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
 
     /**
      * Part 1 string: seed and alternating block tints, amber source, green new block, underlined password.
-     * Part 2 cells: the traced character pulses amber, the copied-from character pulses sky.
+     * Part 2 cells: lookup rows in the range variant's style; the source of a fill pulses sky.
      */
     const val CSS = """
 .d8-str { word-break: break-all; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -630,6 +788,7 @@ class Day8Visualization(private val solver: Day8Solver, private val part: Int) :
 .d8-pwhi { background: rgba(16,185,129,.5) !important; color: #ecfdf5; font-weight: 600; }
 .d8-cell { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 2rem;
   border-width: 1px; border-radius: .375rem; font-family: ui-monospace, monospace; font-size: .875rem; }
+.d8-sm { width: 1.4rem; height: 1.75rem; }
 @keyframes d8-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes d8-out { from { opacity: 1; } to { opacity: 0; } }
 .d8-out { animation: d8-out var(--d) ease-in var(--t) both; }

@@ -365,11 +365,37 @@ class Day10Solver : Solver("day10") {
     findMinimumAssignment(maze)?.totalMovement
       ?: error("No valid robot-to-shelter assignment exists for maze")
 
+  private fun resolveBlockedSteps(current: IntArray, proposed: IntArray) {
+    do {
+      var changed = false
+      for (i in current.indices) {
+        if (proposed[i] == current[i]) continue
+        for (j in current.indices) {
+          if (i != j && proposed[j] == current[j] && proposed[i] == current[j]) {
+            proposed[i] = current[i]
+            changed = true
+            break
+          }
+        }
+      }
+    } while (changed)
+  }
+
   fun stepRobots(
     maze: Maze,
     positions: List<Position>,
     direction: Direction
-  ): List<Position> = positions.map { maze.step(it, direction) }
+  ): List<Position> {
+    if (positions.isEmpty()) return emptyList()
+    val cols = maze.cols
+    val current = IntArray(positions.size) { i -> positions[i].row * cols + positions[i].col }
+    val proposed = IntArray(positions.size) { i ->
+      val next = maze.step(positions[i], direction)
+      next.row * cols + next.col
+    }
+    resolveBlockedSteps(current, proposed)
+    return proposed.map { idx -> Position(idx / cols, idx % cols) }
+  }
 
   private class RobotState(val packed: IntArray) {
     private val hash: Int = packed.contentHashCode()
@@ -387,7 +413,31 @@ class Day10Solver : Solver("day10") {
     val sumH: Int
   )
 
-  fun solvePart2Moves(maze: Maze): List<Direction> {
+  /** What became of one move tried from an expanded state in [solvePart2Moves]. */
+  enum class MoveOutcome {
+    /** The move reaches its state in fewer moves than before: queued. */
+    QUEUED,
+
+    /** The state was already reached in as few moves or fewer (this includes a move where no robot moves): dropped. */
+    NOT_SHORTER,
+
+    /** Some robot can no longer reach its shelter: dropped. */
+    DEAD_END,
+  }
+
+  /**
+   * Watches [solvePart2Moves] work, for visualizations. A state is each robot's cell (row * cols + col), robots in
+   * assignment order. The arrays are the solver's own: read them, never change them.
+   */
+  interface Part2SearchObserver {
+    /** [state] leaves the queue, reached in [g] moves, estimate [f]; [open] entries stay queued. */
+    fun expand(state: IntArray, g: Int, f: Int, open: Int)
+
+    /** Trying [direction] from the state last expanded gives [state]. */
+    fun tryMove(direction: Direction, state: IntArray, outcome: MoveOutcome)
+  }
+
+  fun solvePart2Moves(maze: Maze, observer: Part2SearchObserver? = null): List<Direction> {
     if (maze.robots.isEmpty()) return emptyList()
     val plan = buildMazePlan(maze)
       ?: error("No valid robot-to-shelter assignment exists for maze")
@@ -449,6 +499,7 @@ class Day10Solver : Solver("day10") {
       val current = queue.poll()
       val state = current.state
       if (current.g > (bestG[state] ?: Int.MAX_VALUE)) continue
+      observer?.expand(state.packed, current.g, current.f, queue.size)
 
       if (state == targetState) {
         val moves = ArrayList<Direction>(current.g)
@@ -466,15 +517,26 @@ class Day10Solver : Solver("day10") {
       for (dirIdx in Direction.entries.indices) {
         val dir = Direction.entries[dirIdx]
         val transition = nextCell[dirIdx]
-        val nextState = RobotState(IntArray(n) { i -> transition[state.packed[i]] })
+        val nextPacked = IntArray(n) { i -> transition[state.packed[i]] }
+        resolveBlockedSteps(state.packed, nextPacked)
+        val nextState = RobotState(nextPacked)
 
         val prevBest = bestG[nextState]
-        if (prevBest != null && nextG >= prevBest) continue
+        if (prevBest != null && nextG >= prevBest) {
+          observer?.tryMove(dir, nextPacked, MoveOutcome.NOT_SHORTER)
+          continue
+        }
 
-        val (h, sumH) = heuristic(nextState) ?: continue
+        val estimate = heuristic(nextState)
+        if (estimate == null) {
+          observer?.tryMove(dir, nextPacked, MoveOutcome.DEAD_END)
+          continue
+        }
+        val (h, sumH) = estimate
         bestG[nextState] = nextG
         parent[nextState] = state to dir
         queue.add(BroadcastNode(nextState, nextG, nextG + h, sumH))
+        observer?.tryMove(dir, nextPacked, MoveOutcome.QUEUED)
       }
     }
 
