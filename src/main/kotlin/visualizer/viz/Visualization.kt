@@ -2,6 +2,7 @@ package org.example.visualizer.viz
 
 import kotlinx.html.*
 import kotlinx.html.stream.createHTML
+import org.example.solver.Day10Solver
 import org.example.solver.Day1Solver
 import org.example.solver.Day2Solver
 import org.example.solver.Day3Solver
@@ -176,6 +177,7 @@ object Visualizations {
       VizVariant("part2-range", "Part 2 · ranges") { Day8RangeVisualization(Day8Solver()) },
     ),
     "day7" to listOf(VizVariant("all", "Parts 1 & 2") { Day7Visualization(Day7Solver()) }),
+    "day10" to listOf(VizVariant("all", "Parts 1 & 2") { Day10Visualization(Day10Solver()) }),
   )
 
   // Each visualization is built once per input; changing a solver's custom input drops its entries.
