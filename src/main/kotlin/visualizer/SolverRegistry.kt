@@ -1,6 +1,7 @@
 package org.example.visualizer
 
 import org.example.solver.Day10Solver
+import org.example.solver.Day11Solver
 import org.example.solver.Day1Solver
 import org.example.solver.Day2Solver
 import org.example.solver.Day3Solver
@@ -31,6 +32,7 @@ object SolverRegistry {
     SolverEntry("day8", 8, "Day 8", ::Day8Solver),
     SolverEntry("day9", 9, "Day 9", ::Day9Solver),
     SolverEntry("day10", 10, "Day 10", ::Day10Solver),
+    SolverEntry("day11", 11, "Day 11", ::Day11Solver),
   )
 
   private val byId = entries.associateBy { it.id }
