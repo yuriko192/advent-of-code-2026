@@ -97,6 +97,9 @@ fun Application.visualizer() {
             variantKey = params["v"],
             step = params["step"]?.toIntOrNull() ?: 0,
             playing = params["play"] == "1",
+            option = params["o"],
+            picking = params["pick"] == "1",
+            resume = params["wp"] == "1",
           )
         }
       }.getOrElse { return@get call.respondFragment(vizErrorFragment(it.describe())) }
@@ -115,6 +118,7 @@ fun Application.visualizer() {
             variantKey = params["v"],
             step = params["step"]?.toIntOrNull() ?: 0,
             playing = false,
+            option = params["o"],
           )
         }
       }.getOrElse { return@get call.respondFragment(vizErrorFragment(it.describe())) }

@@ -4,6 +4,7 @@ import kotlinx.html.*
 import kotlinx.html.stream.createHTML
 import org.example.solver.Day10Solver
 import org.example.solver.Day11Solver
+import org.example.solver.Day12Solver
 import org.example.solver.Day1Solver
 import org.example.solver.Day2Solver
 import org.example.solver.Day3Solver
@@ -32,6 +33,12 @@ data class VizBreak(val step: Int, val label: String)
 
 const val DEFAULT_FRAME_DELAY_MS = 1200L
 
+/**
+ * A setting the viewer can switch at any step, such as which item a visualization focuses on: [label] names it,
+ * [options] are its values in order, [selected] is this visualization's.
+ */
+data class VizChoice(val label: String, val options: List<String>, val selected: String)
+
 /** A solver walk-through rendered one frame at a time on the server. */
 interface Visualization {
   val frameCount: Int
@@ -57,6 +64,17 @@ interface Visualization {
    */
   fun FlowContent.renderDetail(step: Int, key: String) {
     p(classes = "text-sm text-slate-400") { +"No details for $key." }
+  }
+
+  /** A setting shown beside the controls, switchable at any step; null for none. */
+  val choice: VizChoice? get() = null
+
+  /** This visualization with [choice] set to [option], one of its options. */
+  fun choose(option: String): Visualization = this
+
+  /** How [option] of [choice] looks in the picker; [compact] for the small one on the picker's button. */
+  fun FlowContent.renderChoiceOption(option: String, compact: Boolean) {
+    span(classes = "font-mono") { +option }
   }
 }
 
@@ -183,6 +201,10 @@ object Visualizations {
       VizVariant("play", "Play · keyboard") { Day10PlayVisualization(Day10Solver()) },
     ),
     "day11" to listOf(VizVariant("all", "Parts 1 & 2") { Day11Visualization(Day11Solver()) }),
+    "day12" to listOf(
+      VizVariant("steps", "Original algorithm") { Day12StepsVisualization(Day12Solver(), exact = false) },
+      VizVariant("exact", "All entry point variant") { Day12StepsVisualization(Day12Solver(), exact = true) },
+    ),
   )
 
   // Each visualization is built once per input; changing a solver's custom input drops its entries.
@@ -192,13 +214,31 @@ object Visualizations {
    * State for [solverId]'s visualization [variantKey] (the first one if unknown), or null if it has none.
    * Throws if the visualization cannot be built from the solver's input.
    */
-  fun state(solverId: String, variantKey: String?, step: Int, playing: Boolean): VizState? {
+  /**
+   * [picking]: the option picker is open, which pauses playback; [resume]: playback ran before it opened, so picking
+   * or closing starts it again.
+   */
+  fun state(
+    solverId: String,
+    variantKey: String?,
+    step: Int,
+    playing: Boolean,
+    option: String? = null,
+    picking: Boolean = false,
+    resume: Boolean = false,
+  ): VizState? {
     val options = variants[solverId] ?: return null
     val variant = options.firstOrNull { it.key == variantKey } ?: options.first()
-    val viz = cache.computeIfAbsent("$solverId/${variant.key}") {
+    val base = cache.computeIfAbsent("$solverId/${variant.key}") {
       Solver.withInput(CustomInputs.get(solverId)) { variant.factory() }
     }
-    return VizState(solverId, options, variant, viz, step, playing)
+    // An unknown or default option keeps the base; others are built from it once and cached beside it.
+    val choice = base.choice
+    val viz = if (choice == null || option == null || option == choice.selected || option !in choice.options) base
+    else cache.computeIfAbsent("$solverId/${variant.key}/$option") {
+      Solver.withInput(CustomInputs.get(solverId)) { base.choose(option) }
+    }
+    return VizState(solverId, options, variant, viz, step, playing && !picking, picking && viz.choice != null, resume)
   }
 
   /** Forget [solverId]'s built visualizations, after its input changed. */
@@ -218,6 +258,10 @@ class VizState(
   val viz: Visualization,
   step: Int,
   playing: Boolean,
+  /** The option picker is open. */
+  val picking: Boolean = false,
+  /** Playback ran before the picker opened. */
+  val resume: Boolean = false,
 ) {
   val last = viz.frameCount - 1
   val step = step.coerceIn(0, last)
@@ -225,8 +269,12 @@ class VizState(
   /** Playback stops by itself on the last frame. */
   val playing = playing && this.step < last
 
-  fun url(step: Int, play: Boolean = false, variant: VizVariant = this.variant) =
-    "/solvers/$solverId/viz?v=${variant.key}&step=$step&play=${if (play) 1 else 0}"
+  /** The chosen option, carried along every link so it survives stepping, playing and switching variants. */
+  val option: String? = viz.choice?.selected
+
+  fun url(step: Int, play: Boolean = false, variant: VizVariant = this.variant, option: String? = this.option) =
+    "/solvers/$solverId/viz?v=${variant.key}&step=$step&play=${if (play) 1 else 0}" +
+      (option?.let { "&o=" + java.net.URLEncoder.encode(it, Charsets.UTF_8) } ?: "")
 }
 
 /** The #viz element as a standalone fragment, for HTMX outerHTML swaps. */
@@ -288,6 +336,83 @@ private fun FlowContent.vizBody(state: VizState) {
       hx("sync", "#viz-sync:replace")
     }
   }
+}
+
+/**
+ * The [choice] button, and when [VizState.picking] its popup of every option. Opening it pauses playback; picking an
+ * option or closing it keeps the step and starts playback again if it ran before.
+ */
+private fun FlowContent.vizPicker(state: VizState, choice: VizChoice) {
+  val step = state.step
+  val wasPlaying = state.playing || state.resume
+  div(classes = "relative ml-auto") {
+    button(
+      classes = "inline-flex items-center gap-2 rounded-md border px-2 py-1 text-xs " +
+        if (state.picking) "border-amber-500/70 bg-slate-800 text-amber-200" else "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700",
+    ) {
+      title = "Pick the ${choice.label.lowercase()}"
+      hx("get", if (state.picking) state.url(step, play = state.resume) else state.url(step) + "&pick=1" + if (wasPlaying) "&wp=1" else "")
+      hx("target", "#viz")
+      hx("swap", "outerHTML")
+      hx("sync", "#viz-sync:replace")
+      +choice.label
+      with(state.viz) { renderChoiceOption(choice.selected, compact = true) }
+      unsafe { +"""<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="h-3.5 w-3.5"><path d="M7 10l5 5 5-5z"/></svg>""" }
+    }
+    if (state.picking) {
+      // A click anywhere outside the popup closes it, like the × does.
+      div(classes = "fixed inset-0 z-20 cursor-default") {
+        attributes["aria-hidden"] = "true"
+        hx("get", state.url(step, play = state.resume))
+        hx("trigger", "click")
+        hx("target", "#viz")
+        hx("swap", "outerHTML")
+        hx("sync", "#viz-sync:replace")
+      }
+      div(classes = "absolute right-0 top-full z-30 mt-2 w-[34rem] max-w-[90vw] rounded-lg border border-slate-700 bg-slate-900 p-3 shadow-2xl shadow-black/60") {
+        div(classes = "mb-2 flex items-center justify-between text-xs text-slate-400") {
+          span { +("Pick the ${choice.label.lowercase()}" + if (state.resume) " · playback resumes after" else "") }
+          button(classes = "rounded px-1.5 text-base leading-none text-slate-400 hover:bg-slate-800 hover:text-slate-100") {
+            title = "Close"
+            attributes["aria-label"] = "Close"
+            hx("get", state.url(step, play = state.resume))
+            hx("target", "#viz")
+            hx("swap", "outerHTML")
+            hx("sync", "#viz-sync:replace")
+            +"×"
+          }
+        }
+        div(classes = "grid max-h-[60vh] grid-cols-6 gap-1.5 overflow-y-auto") {
+          for (opt in choice.options) {
+            val chosen = opt == choice.selected
+            button(
+              classes = "flex justify-center rounded-md p-1.5 " +
+                if (chosen) "bg-amber-400/10 ring-2 ring-amber-400" else "hover:bg-slate-800 ring-1 ring-slate-800",
+            ) {
+              title = opt
+              hx("get", state.url(step, play = state.resume, option = opt))
+              hx("target", "#viz")
+              hx("swap", "outerHTML")
+              hx("sync", "#viz-sync:replace")
+              with(state.viz) { renderChoiceOption(opt, compact = false) }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Where Play goes from a paused frame. On a break the frame has already been shown (and animated), so playback moves
+ * straight on to the next frame instead of showing it again; a break there is reached paused.
+ */
+private fun resumeUrl(state: VizState): String {
+  val step = state.step
+  if (state.viz.breaks.none { it.step == step }) return state.url(step, play = true)
+  val next = state.viz.playback(step).next.coerceIn(step + 1, state.last)
+  val brk = state.viz.breaks.firstOrNull { it.step in (step + 1)..next }
+  return if (brk != null) state.url(brk.step) else state.url(next, play = next < state.last)
 }
 
 /** Playback control icons, as 24×24 SVG path data filled with the text color. */
@@ -358,12 +483,13 @@ private fun FlowContent.vizControls(state: VizState) {
     when {
       state.playing -> vizButton(state.url(step), listOf(Icon.PAUSE), "Pause", label = "Pause", primary = true)
       step >= last -> vizButton(state.url(0, play = true), listOf(Icon.REPLAY), "Replay from start", label = "Replay", primary = true)
-      else -> vizButton(state.url(step, play = true), listOf(Icon.PLAY), "Play", label = "Play", primary = true)
+      else -> vizButton(resumeUrl(state), listOf(Icon.PLAY), "Play", label = "Play", primary = true)
     }
     vizButton(state.url(step + 1), listOf(Icon.FAST_FORWARD), "Next step", enabled = step < last)
     vizButton(state.url(last), listOf(Icon.FAST_FORWARD, Icon.FAST_FORWARD), "Jump to end", enabled = step < last)
 
-    span(classes = "ml-auto font-mono text-xs text-slate-500") { +"step $step / $last" }
+    state.viz.choice?.let { choice -> vizPicker(state, choice) }
+    span(classes = (if (state.viz.choice == null) "ml-auto " else "") + "font-mono text-xs text-slate-500") { +"step $step / $last" }
   }
 
   // Phase timeline: segment width follows the number of frames in the phase.

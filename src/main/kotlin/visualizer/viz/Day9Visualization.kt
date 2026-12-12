@@ -12,13 +12,13 @@ import kotlin.math.ln
  *
  * Part 1, like [Day9Solver.fixDamagedCells]: passes over the board, row by row. A damaged cell whose neighbours allow
  * exactly one shape gets it at once, so later cells in the same pass already see it. One frame per pass, until a pass
- * fills nothing. Then the print time of the repaired board.
+ * fills nothing; the last pass also shows the print time of the repaired board.
  *
  * Part 2, like [Day9Solver.solveCircuit]: the same search as the solver, recorded step by step. Every damaged cell keeps
  * a list of shapes; neighbour deduction and loop pruning shrink the lists until they stop changing, and a guess
- * (with backtracking) is made only when nothing is forced. Then the circuit is walked once around.
+ * (with backtracking) is made only when nothing is forced. Then the circuit is walked once around, with its print time.
  *
- * Playback pauses on the first guess, the first dead end, and the closed circuit.
+ * Playback pauses on the first guess and the first dead end.
  */
 class Day9Visualization(private val solver: Day9Solver) : Visualization {
   private val raw: List<List<Traces>> = solver.parseGrid(solver.inputLines)
@@ -285,20 +285,21 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
   // ---------- frames ----------
 
   private val p1Start = 1
-  private val p1Result = p1Start + passes
-  private val p2Start = p1Result + 1
-  private val circuitFrame = p2Start + events.size
-  private val p2Result = if (solved != null) circuitFrame + 1 else circuitFrame
 
-  override val frameCount: Int = p2Result + 1
+  /** The last repair pass, which also shows part 1's print time; with no pass, a frame of its own. */
+  private val p1End = p1Start + maxOf(passes, 1) - 1
+  private val p2Start = p1End + 1
+
+  /** The circuit with part 2's print time, or the dead end if there is none. */
+  private val circuitFrame = p2Start + events.size
+
+  override val frameCount: Int = circuitFrame + 1
 
   override val phases: List<VizPhase> = buildList {
     add(VizPhase("1 · Board", 0))
-    if (passes > 0) add(VizPhase("2 · Part 1 · repair passes", p1Start))
-    add(VizPhase("3 · Part 1 · print time", p1Result))
-    if (events.isNotEmpty()) add(VizPhase("4 · Part 2 · propagate & search", p2Start))
-    if (solved != null) add(VizPhase("5 · Part 2 · circuit", circuitFrame))
-    add(VizPhase("6 · Part 2 · print time", p2Result))
+    add(VizPhase(if (passes > 0) "2 · Part 1 · repair passes" else "2 · Part 1 · print time", p1Start))
+    if (events.isNotEmpty()) add(VizPhase("3 · Part 2 · propagate & search", p2Start))
+    add(VizPhase(if (solved != null) "4 · Part 2 · circuit & print time" else "4 · Part 2 · no circuit", circuitFrame))
   }
 
   override val breaks: List<VizBreak> = buildList {
@@ -306,7 +307,6 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
     val firstDead = events.indexOfFirst { !it.ok }
     if (firstGuess >= 0) add(VizBreak(p2Start + firstGuess, "Part 2 · nothing is forced: first guess"))
     if (firstDead >= 0) add(VizBreak(p2Start + firstDead, "Part 2 · first dead end: back up and try the next shape"))
-    if (solved != null) add(VizBreak(circuitFrame, "Part 2 · one closed circuit through all $traceCells trace cells"))
   }.sortedBy { it.step }
 
   private val breakSteps = breaks.map { it.step }.toSet()
@@ -317,8 +317,7 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
   override fun playback(step: Int): VizTick = when (step) {
     in breakSteps -> VizTick(step + 1, RESUME_MS)
     0 -> VizTick(1, INTRO_HOLD_MS)
-    p1Result -> VizTick(step + 1, RESULT_HOLD_MS)
-    circuitFrame -> VizTick(step + 1, LOOP_MS)
+    p1End -> VizTick(step + 1, RESULT_HOLD_MS)
     else -> passPlayback.tickFor(step) ?: searchPlayback.tickFor(step) ?: super.playback(step)
   }
 
@@ -330,10 +329,10 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
     }
     when {
       step == 0 -> intro()
-      step < p1Result -> passFrame(step - p1Start, budget(MANUAL_MS))
-      step == p1Result -> part1Done()
+      passes == 0 && step == p1End -> part1Done()
+      step <= p1End -> passFrame(step - p1Start, budget(MANUAL_MS))
       step < circuitFrame -> searchFrame(step - p2Start, budget(MANUAL_MS))
-      step == circuitFrame && solved != null -> circuit(budget(LOOP_MS))
+      solved != null -> circuit(budget(LOOP_MS))
       else -> part2Done()
     }
   }
@@ -388,6 +387,7 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
       span { +"repaired "; span(classes = "text-sky-300") { +"${damagedAtStart - left}" }; +" / $damagedAtStart" }
       span { +"damaged "; span(classes = "text-rose-300") { +"$left" } }
     }
+    if (k == passes - 1) printTime1()
   }
 
   /** Cells filled per pass, on a log scale; pass [current] highlighted. */
@@ -409,15 +409,21 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
     }
   }
 
+  /** Part 1's only frame when no pass fills anything. */
   private fun FlowContent.part1Done() {
+    board(inputFrame, "step", 0)
+    legend(showPasses = false)
+    printTime1()
+  }
+
+  /** Part 1's print time, shown under its last pass. */
+  private fun FlowContent.printTime1() {
     val last = passFrames.lastOrNull() ?: inputFrame
-    narrative {
-      +"Part 1 · after $passes ${if (passes == 1) "pass" else "passes"}, ${damagedAtStart - last.damaged} damaged cells are repaired and "
+    p(classes = "text-sm text-slate-300") {
+      +"Part 1 · print time. After $passes ${if (passes == 1) "pass" else "passes"}, ${damagedAtStart - last.damaged} damaged cells are repaired and "
       span(classes = "text-rose-300") { +"${last.damaged} stay damaged" }
-      +" (they count 0). Print time: each cell's base time × (1 + row + 1000 × column), so a column weighs 1000 rows."
+      +" (they count 0). Each cell counts its base time × (1 + row + 1000 × column), so a column weighs 1000 rows."
     }
-    board(last, "step", 0)
-    legend(showPasses = true)
     printTable(solver.board)
     div(classes = "flex flex-wrap gap-3") { answer("solvePart1()", "$answer1") }
   }
@@ -534,24 +540,20 @@ class Day9Visualization(private val solver: Day9Solver) : Visualization {
       +if (recorder.guesses == 0) ", with no guess." else ", ${recorder.guesses} guesses and ${recorder.deadEnds} dead ends."
     }
     board(solvedFrame!!, "loop", budgetMs)
-  }
-
-  private fun FlowContent.part2Done() {
-    if (solved == null) {
-      narrative { span(classes = "text-rose-300") { +"No shape choice turns this board into a single closed circuit." } }
-      events.lastOrNull()?.let { board(it.frame, "step", 0) }
-      return
-    }
-    narrative {
-      +"Part 2 · the print time of the circuit, with the same weights as part 1. The ${damagedAtStart - (passFrames.lastOrNull() ?: inputFrame).damaged}"
+    p(classes = "text-sm text-slate-300") {
+      +"Part 2 · print time of the circuit, with the same weights as part 1. The ${damagedAtStart - (passFrames.lastOrNull() ?: inputFrame).damaged}"
       +" cells part 1 repaired plus the rest, filled by the search, now count too."
     }
-    board(solvedFrame!!, "done", 0)
-    printTable(solved.map { it.toList() })
+    printTable(solved!!.map { it.toList() })
     div(classes = "flex flex-wrap gap-3") {
       answer("solvePart1()", "$answer1")
       answer("solvePart2()", "$answer2")
     }
+  }
+
+  private fun FlowContent.part2Done() {
+    narrative { span(classes = "text-rose-300") { +"No shape choice turns this board into a single closed circuit." } }
+    events.lastOrNull()?.let { board(it.frame, "step", 0) }
   }
 
   // ---------- drawing ----------

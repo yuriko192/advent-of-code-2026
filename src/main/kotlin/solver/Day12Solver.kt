@@ -261,7 +261,7 @@ class Day12Solver : Solver("day12") {
     }
   }
 
-  private class PortGraph(recurse: Grid<Char>, subRooms: Map<Char, PortRoom>) {
+  class PortGraph(recurse: Grid<Char>, subRooms: Map<Char, PortRoom>) {
     val cellRooms: List<PortRoom>
     val nodeBase: IntArray
     val nodeCell: IntArray
@@ -332,7 +332,8 @@ class Day12Solver : Solver("day12") {
       }
     }
 
-    fun distancesFrom(sources: IntArray): LongArray {
+    /** Fewest steps from any of [sources] to every node; -1 if unreachable. [parent], if given, gets each node's predecessor. */
+    fun distancesFrom(sources: IntArray, parent: IntArray? = null): LongArray {
       val best = LongArray(nodeCell.size) { -1L }
       val queue = PriorityQueue<NodeState>()
       for (source in sources) {
@@ -340,9 +341,10 @@ class Day12Solver : Solver("day12") {
         queue.add(NodeState(0L, source))
       }
 
-      fun relax(node: Int, cost: Long) {
+      fun relax(from: Int, node: Int, cost: Long) {
         if (best[node] == -1L || cost < best[node]) {
           best[node] = cost
+          parent?.set(node, from)
           queue.add(NodeState(cost, node))
         }
       }
@@ -357,11 +359,11 @@ class Day12Solver : Solver("day12") {
         val crossCosts = cellRooms[cell].dist[local]
         for (other in crossCosts.indices) {
           val crossCost = crossCosts[other]
-          if (other != local && crossCost >= 0L) relax(base + other, cost + crossCost)
+          if (other != local && crossCost >= 0L) relax(node, base + other, cost + crossCost)
         }
 
         val next = link[node]
-        if (next >= 0) relax(next, cost + 1L)
+        if (next >= 0) relax(node, next, cost + 1L)
       }
 
       return best
